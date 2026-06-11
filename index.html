@@ -1,0 +1,1316 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Cyberpunk Rhythm Game & 구글 시트 연동</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            user-select: none;
+            -webkit-user-select: none;
+            font-family: 'Inter', sans-serif;
+            background-color: #05050a;
+        }
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            display: block;
+        }
+        /* 판정 글자 효과 애니메이션 */
+        @keyframes rating-pop {
+            0% { transform: translate(-50%, -50%) scale(0.5); opacity: 0; }
+            15% { transform: translate(-50%, -50%) scale(1.2); opacity: 1; }
+            80% { transform: translate(-50%, -50%) scale(1.0); opacity: 1; }
+            100% { transform: translate(-50%, -50%) scale(0.8); opacity: 0; }
+        }
+        .rating-effect {
+            position: absolute;
+            top: 45%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 2.5rem;
+            font-weight: 900;
+            text-shadow: 0 0 15px currentColor;
+            animation: rating-pop 0.4s ease-out forwards;
+            pointer-events: none;
+            z-index: 10;
+        }
+        /* 키보드 레이아웃 비주얼 가이드 */
+        .key-indicator {
+            transition: all 0.08s ease-out;
+        }
+        .key-active {
+            transform: scale(0.9) translateY(4px);
+            box-shadow: 0 0 20px currentColor !important;
+            background-color: rgba(255, 255, 255, 0.2) !important;
+        }
+    </style>
+</head>
+<body class="relative">
+
+    <!-- 3D 렌더링 컨테이너 -->
+    <div id="canvas-container"></div>
+
+    <!-- 판정 텍스트가 표시될 영역 -->
+    <div id="rating-container"></div>
+
+    <!-- 게임 HUD (점수, 콤보, 정확도) -->
+    <div id="hud" class="absolute top-4 left-4 z-10 text-white flex flex-col gap-2 pointer-events-none">
+        <div class="bg-gray-950/80 backdrop-blur-md px-5 py-3 rounded-xl border border-blue-900/40 shadow-2xl flex items-center gap-6">
+            <div>
+                <span class="text-[10px] text-gray-400 font-bold uppercase tracking-wider block">PLAYER</span>
+                <span id="hud-name" class="text-base font-extrabold text-blue-400">Loading...</span>
+            </div>
+            <div class="h-8 w-[1px] bg-slate-800"></div>
+            <div>
+                <span class="text-[10px] text-gray-400 font-bold uppercase tracking-wider block">SCORE</span>
+                <span id="hud-score" class="text-2xl font-black text-yellow-400">000,000</span>
+            </div>
+            <div class="h-8 w-[1px] bg-slate-800"></div>
+            <div>
+                <span class="text-[10px] text-gray-400 font-bold uppercase tracking-wider block">COMBO</span>
+                <span id="hud-combo" class="text-2xl font-black text-fuchsia-400">0</span>
+            </div>
+            <div class="h-8 w-[1px] bg-slate-800"></div>
+            <div>
+                <span class="text-[10px] text-gray-400 font-bold uppercase tracking-wider block">ACCURACY</span>
+                <span id="hud-accuracy" class="text-lg font-bold text-cyan-400">100.0%</span>
+            </div>
+        </div>
+
+        <!-- 생명력 게이지 (체력 바) -->
+        <div class="bg-gray-950/80 backdrop-blur-md p-3 rounded-xl border border-blue-900/40 shadow-2xl w-64 mt-2">
+            <div class="flex justify-between text-xs font-bold mb-1">
+                <span class="text-emerald-400"><i class="fa-solid fa-heart-pulse mr-1"></i> GROOVE HP</span>
+                <span id="health-text" class="text-emerald-400">100%</span>
+            </div>
+            <div class="w-full bg-slate-900 h-2.5 rounded-full overflow-hidden border border-slate-800">
+                <div id="health-bar" class="bg-gradient-to-r from-emerald-500 to-cyan-400 h-full w-full transition-all duration-100"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 현재 곡 정보 및 진행 상태 -->
+    <div class="absolute top-4 right-4 z-10 text-white flex flex-col items-end gap-2 pointer-events-none">
+        <div class="bg-gray-950/80 backdrop-blur-md px-5 py-3 rounded-xl border border-blue-900/40 shadow-2xl text-right">
+            <span class="text-[10px] text-gray-400 font-bold uppercase block" id="track-artist">CYBER SYNTH</span>
+            <span id="track-title" class="text-lg font-extrabold text-emerald-400">NEO-TOKYO OVERDRIVE</span>
+            
+            <!-- 곡 진행도 프로그레스 바 -->
+            <div class="w-48 bg-slate-900 h-1 rounded-full overflow-hidden mt-2 border border-slate-800">
+                <div id="track-progress" class="bg-emerald-400 h-full w-0"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 리듬 게임 키 레이아웃 비주얼 피드백 (화면 하단 정렬) -->
+    <div class="absolute bottom-6 left-1/2 transform -translate-x-1/2 z-10 flex gap-4 pointer-events-none">
+        <div id="key-D" class="key-indicator w-14 h-16 bg-slate-900/90 border-2 border-cyan-500/50 rounded-xl flex flex-col justify-center items-center shadow-lg text-cyan-400">
+            <span class="text-xs font-bold text-cyan-300/60 mb-1">Lane 1</span>
+            <span class="text-xl font-black">D</span>
+        </div>
+        <div id="key-F" class="key-indicator w-14 h-16 bg-slate-900/90 border-2 border-blue-500/50 rounded-xl flex flex-col justify-center items-center shadow-lg text-blue-400">
+            <span class="text-xs font-bold text-blue-300/60 mb-1">Lane 2</span>
+            <span class="text-xl font-black">F</span>
+        </div>
+        <div id="key-J" class="key-indicator w-14 h-16 bg-slate-900/90 border-2 border-fuchsia-500/50 rounded-xl flex flex-col justify-center items-center shadow-lg text-fuchsia-400">
+            <span class="text-xs font-bold text-fuchsia-300/60 mb-1">Lane 3</span>
+            <span class="text-xl font-black">J</span>
+        </div>
+        <div id="key-K" class="key-indicator w-14 h-16 bg-slate-900/90 border-2 border-pink-500/50 rounded-xl flex flex-col justify-center items-center shadow-lg text-pink-400">
+            <span class="text-xs font-bold text-pink-300/60 mb-1">Lane 4</span>
+            <span class="text-xl font-black">K</span>
+        </div>
+    </div>
+
+    <!-- 로비 / 이름 등록 & 곡 선택 화면 -->
+    <div id="lobby" class="absolute inset-0 bg-slate-950/95 flex flex-col justify-center items-center z-20 px-4 transition-all duration-500">
+        <div class="max-w-md w-full bg-slate-900 border border-blue-950 rounded-2xl p-8 shadow-2xl text-center">
+            <div class="w-20 h-20 bg-emerald-500/20 text-emerald-400 rounded-2xl flex items-center justify-center mx-auto mb-4 border border-emerald-500/30">
+                <i class="fa-solid fa-music text-4xl animate-bounce"></i>
+            </div>
+            <h1 class="text-3xl font-extrabold text-white mb-2 tracking-tight">NEON BEAT: 3D RHYTHM</h1>
+            <p class="text-gray-400 text-sm mb-6">구글 스프레드시트 실시간 랭킹 연동 시스템</p>
+
+            <div class="mb-6 text-left">
+                <label class="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">플레이어 닉네임 입력</label>
+                <input id="player-name-input" type="text" placeholder="닉네임을 입력하세요..." class="w-full bg-slate-800/80 border border-slate-700 rounded-xl px-4 py-3 text-white focus:outline-none focus:border-emerald-500 text-center text-lg font-semibold transition-all">
+            </div>
+
+            <!-- 난이도 / 곡 선곡 리스트 -->
+            <div class="mb-6 text-left">
+                <label class="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">테라 트랙 리스트 선곡</label>
+                <div class="space-y-2">
+                    <button onclick="selectTrack(120, 'NEO-TOKYO OVERDRIVE', 'Cyber Synth', this)" class="track-btn w-full bg-emerald-500/10 border-2 border-emerald-500 text-white rounded-xl p-3 flex justify-between items-center transition-all">
+                        <div class="text-left">
+                            <p class="font-bold text-sm">NEO-TOKYO OVERDRIVE</p>
+                            <p class="text-xs text-gray-400">Cyber Synth - BPM 120 (Normal)</p>
+                        </div>
+                        <span class="bg-emerald-500/20 text-emerald-400 text-[10px] px-2 py-1 rounded font-bold">SELECT</span>
+                    </button>
+                    <button onclick="selectTrack(150, 'CONVERGENCE MATRIX', 'Hyper Glitch', this)" class="track-btn w-full bg-slate-850 border border-slate-700 hover:border-slate-500 text-white rounded-xl p-3 flex justify-between items-center transition-all">
+                        <div class="text-left">
+                            <p class="font-bold text-sm text-gray-300">CONVERGENCE MATRIX</p>
+                            <p class="text-xs text-gray-400">Hyper Glitch - BPM 150 (Hard)</p>
+                        </div>
+                        <span class="text-[10px] px-2 py-1 rounded font-bold text-gray-500">READY</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 플레이 가이드 -->
+            <div class="bg-slate-950 rounded-xl p-4 mb-6 text-left border border-slate-800 text-xs text-gray-400 space-y-1">
+                <p class="font-bold text-slate-300 text-center mb-1 text-sm"><i class="fa-solid fa-gamepad mr-2"></i> 리듬 게임 조작법</p>
+                <p class="text-center">왼쪽에서 오른쪽 레인 순서로 단축키가 맵핑되어 있습니다.</p>
+                <div class="flex justify-center gap-4 text-white font-bold text-center py-1.5">
+                    <span class="bg-slate-800 px-2 py-1 rounded border border-slate-700">D키 (1레인)</span>
+                    <span class="bg-slate-800 px-2 py-1 rounded border border-slate-700">F키 (2레인)</span>
+                    <span class="bg-slate-800 px-2 py-1 rounded border border-slate-700">J키 (3레인)</span>
+                    <span class="bg-slate-800 px-2 py-1 rounded border border-slate-700">K키 (4레인)</span>
+                </div>
+                <p class="text-center text-emerald-400 font-bold">※ 노란 타격바 중심에 노트가 올 때 맞춰 누르세요!</p>
+            </div>
+
+            <button id="start-btn" class="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold py-4 rounded-xl text-lg shadow-lg hover:shadow-emerald-500/20 transition-all transform hover:-translate-y-0.5">
+                콘서트 비트 시작하기
+            </button>
+        </div>
+    </div>
+
+    <!-- 게임 일시정지 및 ESC 화면 -->
+    <div id="pause-screen" class="hidden absolute inset-0 bg-slate-950/80 flex flex-col justify-center items-center z-20">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 max-w-sm w-full text-center shadow-2xl">
+            <h2 class="text-2xl font-bold text-white mb-4">비트 일시 중지됨</h2>
+            <p class="text-gray-400 text-sm mb-6">다시 복귀하여 박자를 타려면 아래 계속하기 버튼을 클릭하십시오.</p>
+            <button id="resume-btn" class="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-3 rounded-xl mb-3 shadow-lg">
+                비트 재개하기
+            </button>
+            <button id="show-ranking-btn" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold py-3 rounded-xl transition-all">
+                <i class="fa-solid fa-trophy mr-2 text-yellow-500"></i> 실시간 랭킹 확인
+            </button>
+        </div>
+    </div>
+
+    <!-- 구글 시트 랭킹 모달 -->
+    <div id="ranking-modal" class="hidden absolute inset-0 bg-slate-950/95 flex flex-col justify-center items-center z-30 px-4">
+        <div class="max-w-lg w-full bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-2xl">
+            <div class="flex justify-between items-center mb-6">
+                <h3 class="text-2xl font-extrabold text-white flex items-center gap-2">
+                    <i class="fa-solid fa-trophy text-yellow-500"></i> Google Sheets 실시간 랭킹
+                </h3>
+                <button id="close-ranking-btn" class="text-gray-400 hover:text-white bg-slate-800 hover:bg-slate-700 p-2 rounded-lg transition-all">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <!-- 랭킹 리스트 영역 -->
+            <div class="overflow-y-auto max-h-80 rounded-xl border border-slate-800 bg-slate-950 p-2">
+                <table class="w-full text-left text-sm text-gray-300">
+                    <thead class="text-xs text-gray-400 uppercase bg-slate-900 border-b border-slate-800">
+                        <tr>
+                            <th class="py-3 px-4">순위</th>
+                            <th class="py-3 px-4">닉네임</th>
+                            <th class="py-3 px-4 text-center">Max Combo / 정확도</th>
+                            <th class="py-3 px-4 text-right">최고 점수</th>
+                        </tr>
+                    </thead>
+                    <tbody id="ranking-tbody">
+                        <tr>
+                            <td colspan="4" class="text-center py-8 text-gray-500">
+                                <i class="fa-solid fa-spinner animate-spin mr-2"></i> 구글 시트에서 랭킹을 불러오고 있습니다...
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="mt-6 flex gap-3">
+                <button id="refresh-ranking-btn" class="flex-1 bg-slate-800 hover:bg-slate-700 text-white font-bold py-3 rounded-xl transition-all">
+                    <i class="fa-solid fa-arrows-rotate mr-2"></i> 다시 불러오기
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 게임 오버 및 결과 레포트 화면 -->
+    <div id="gameover-screen" class="hidden absolute inset-0 bg-slate-950/95 flex flex-col justify-center items-center z-20 px-4">
+        <div class="max-w-md w-full bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center shadow-2xl">
+            <div id="result-icon-container" class="w-16 h-16 bg-emerald-500/20 text-emerald-400 rounded-full flex items-center justify-center mx-auto mb-4 border border-emerald-500/30">
+                <i class="fa-solid fa-square-poll-vertical text-3xl"></i>
+            </div>
+            <h2 id="result-status-title" class="text-3xl font-black text-emerald-400 mb-1">STAGE CLEAR!</h2>
+            <p class="text-gray-400 text-sm mb-6" id="result-track-info">Neo-Tokyo Overdrive</p>
+
+            <div class="grid grid-cols-3 gap-3 mb-6 bg-slate-950 p-4 rounded-xl border border-slate-800">
+                <div>
+                    <span class="text-[10px] text-gray-400 block mb-1">SCORE</span>
+                    <span id="final-score" class="text-lg font-bold text-yellow-400">0</span>
+                </div>
+                <div>
+                    <span class="text-[10px] text-gray-400 block mb-1">MAX COMBO</span>
+                    <span id="final-combo" class="text-lg font-bold text-fuchsia-400">0</span>
+                </div>
+                <div>
+                    <span class="text-[10px] text-gray-400 block mb-1">ACCURACY</span>
+                    <span id="final-accuracy" class="text-lg font-bold text-cyan-400">0%</span>
+                </div>
+            </div>
+
+            <!-- 세부 히트 통계 -->
+            <div class="grid grid-cols-4 gap-2 mb-6 text-xs text-gray-400">
+                <div class="bg-slate-950/50 p-2 rounded border border-emerald-950">
+                    <span class="text-emerald-400 font-bold block">Perfect</span>
+                    <span id="stat-perfect" class="text-sm text-white font-mono">0</span>
+                </div>
+                <div class="bg-slate-950/50 p-2 rounded border border-blue-950">
+                    <span class="text-blue-400 font-bold block">Great</span>
+                    <span id="stat-great" class="text-sm text-white font-mono">0</span>
+                </div>
+                <div class="bg-slate-950/50 p-2 rounded border border-fuchsia-950">
+                    <span class="text-fuchsia-400 font-bold block">Good</span>
+                    <span id="stat-good" class="text-sm text-white font-mono">0</span>
+                </div>
+                <div class="bg-slate-950/50 p-2 rounded border border-red-950">
+                    <span class="text-red-400 font-bold block">Miss</span>
+                    <span id="stat-miss" class="text-sm text-white font-mono">0</span>
+                </div>
+            </div>
+
+            <div id="save-status" class="text-xs font-semibold text-blue-400 mb-6 flex items-center justify-center gap-2">
+                <i class="fa-solid fa-cloud-arrow-up animate-bounce"></i> 구글 스프레드시트에 점수 및 순위 동기화 중...
+            </div>
+
+            <div class="flex flex-col gap-3">
+                <button id="restart-btn" class="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold py-3.5 rounded-xl text-lg transition-all shadow-lg hover:shadow-emerald-500/20">
+                    다시 도전하기
+                </button>
+                <button id="gameover-ranking-btn" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold py-3 rounded-xl transition-all">
+                    전체 실시간 랭킹보기
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. 구글 스프레드시트 연동용 Apps Script 설정
+        // ==========================================
+        // [필독!] 배포하신 '구글 웹 앱 URL' 주소를 이 변수에 넣어야 스프레드시트와 실시간 연동이 가능합니다.
+        // 주소가 비어있을 때는 가상 데이터 테스트 모드로 실행됩니다.
+        const SCRIPT_URL = ""; 
+
+        // ==========================================
+        // 2. 리듬 게임 내부 상태 데이터 정의
+        // ==========================================
+        const game = {
+            state: 'lobby', // 'lobby', 'playing', 'paused', 'gameover'
+            playerName: 'RhythmStar',
+            score: 0,
+            combo: 0,
+            maxCombo: 0,
+            accuracy: 100,
+            health: 100,
+            maxHealth: 100,
+            
+            // 노트 통계
+            perfectCount: 0,
+            greatCount: 0,
+            goodCount: 0,
+            missCount: 0,
+            totalNotesSpawned: 0,
+            totalNotesProcessed: 0,
+
+            // 곡 정보
+            bpm: 120,
+            trackTitle: 'NEO-TOKYO OVERDRIVE',
+            trackArtist: 'Cyber Synth',
+            trackDuration: 60, // 곡 길이 (초)
+            elapsedTime: 0,
+
+            // 노트 리스트 및 게임 엔티티
+            notes: [],
+            particles: [],
+            keysPressed: { d: false, f: false, j: false, k: false },
+
+            // 판정 라인 위치 (3D 공간 상의 Z 좌표)
+            hitLineZ: 6.0,
+            noteSpeed: 18.0, // 초당 이동하는 Z 유닛 거리
+
+            // 오디오 컨텍스트 및 오디오 노드
+            audioCtx: null,
+            schedulerTimer: null,
+            nextNoteTime: 0.0,
+            scheduleAheadTime: 0.1, // 다음 비트까지 선검색할 시간 간격 (초)
+            beatCounter: 0,
+            songStartTime: 0
+        };
+
+        // UI DOM 캐싱
+        const lobbyEl = document.getElementById('lobby');
+        const pauseEl = document.getElementById('pause-screen');
+        const gameoverEl = document.getElementById('gameover-screen');
+        const rankingModalEl = document.getElementById('ranking-modal');
+        const nameInputEl = document.getElementById('player-name-input');
+        const startBtn = document.getElementById('start-btn');
+        const resumeBtn = document.getElementById('resume-btn');
+        const showRankingBtn = document.getElementById('show-ranking-btn');
+        const closeRankingBtn = document.getElementById('close-ranking-btn');
+        const refreshRankingBtn = document.getElementById('refresh-ranking-btn');
+        const restartBtn = document.getElementById('restart-btn');
+        const gameoverRankingBtn = document.getElementById('gameover-ranking-btn');
+        const ratingContainer = document.getElementById('rating-container');
+
+        // ==========================================
+        // 3. 구글 시트 API 연동 함수 (백엔드 통신)
+        // ==========================================
+        async function fetchRankings() {
+            const tbody = document.getElementById('ranking-tbody');
+            tbody.innerHTML = `<tr><td colspan="4" class="text-center py-8 text-gray-500"><i class="fa-solid fa-spinner animate-spin mr-2"></i> 구글 시트 데이터 로딩 중...</td></tr>`;
+
+            if (!SCRIPT_URL) {
+                // 시뮬레이션 데이터 제공
+                setTimeout(() => {
+                    const mockData = [
+                        { name: "BeatMaster", kills: 140, deaths: 0, score: 984500, date: "2026. 06. 11" },
+                        { name: game.playerName, kills: game.maxCombo, deaths: 0, score: game.score, date: "방금 전" },
+                        { name: "NeoRhythm", kills: 98, deaths: 2, score: 720000, date: "2026. 06. 10" },
+                        { name: "CyberStar", kills: 52, deaths: 5, score: 489000, date: "2026. 06. 09" }
+                    ].sort((a,b) => b.score - a.score);
+                    renderRankings(mockData);
+                    showSystemNotification("알림: SCRIPT_URL 주소가 정의되지 않아 가상 시뮬레이션 데이터를 출력 중입니다.");
+                }, 800);
+                return;
+            }
+
+            try {
+                let response;
+                let delay = 1000;
+                for (let i = 0; i < 5; i++) {
+                    try {
+                        response = await fetch(SCRIPT_URL, { method: 'GET' });
+                        if (response.ok) break;
+                    } catch (e) {
+                        if (i === 4) throw e;
+                    }
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                    delay *= 2;
+                }
+                const result = await response.json();
+                if (result.status === "success") {
+                    renderRankings(result.data);
+                } else {
+                    throw new Error("데이터 수신 오류");
+                }
+            } catch (err) {
+                tbody.innerHTML = `<tr><td colspan="4" class="text-center py-8 text-red-400"><i class="fa-solid fa-triangle-exclamation mr-2"></i> 데이터를 불러오지 못했습니다. 스프레드시트 웹 앱 설정을 다시 점검해주세요.</td></tr>`;
+            }
+        }
+
+        function renderRankings(data) {
+            const tbody = document.getElementById('ranking-tbody');
+            tbody.innerHTML = '';
+            if (data.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="4" class="text-center py-8 text-gray-500">등록된 레코드가 존재하지 않습니다.</td></tr>`;
+                return;
+            }
+            data.forEach((item, index) => {
+                const tr = document.createElement('tr');
+                tr.className = "border-b border-slate-800 hover:bg-slate-800/40 transition-all";
+                
+                let rankBadge = `${index + 1}위`;
+                if (index === 0) rankBadge = `<span class="bg-yellow-500/20 text-yellow-400 border border-yellow-500/30 px-2 py-0.5 rounded font-bold"><i class="fa-solid fa-crown mr-1"></i> 1위</span>`;
+                else if (index === 1) rankBadge = `<span class="bg-slate-400/20 text-slate-300 border border-slate-400/30 px-2 py-0.5 rounded font-bold">2위</span>`;
+                else if (index === 2) rankBadge = `<span class="bg-amber-700/20 text-amber-500 border border-amber-500/30 px-2 py-0.5 rounded font-bold">3위</span>`;
+
+                // 구글 시트 헤더에 맞춰 콤보/정확도 변환 표현
+                const displayCombo = item.kills || 0; // 가이드 앱스크립트의 Kills를 콤보로 치환해 매핑 가능
+                const displayAccuracy = item.deaths ? (100 - item.deaths).toFixed(1) + "%" : "100.0%";
+
+                tr.innerHTML = `
+                    <td class="py-3 px-4 font-bold">${rankBadge}</td>
+                    <td class="py-3 px-4 font-semibold text-white">${escapeHtml(item.name)}</td>
+                    <td class="py-3 px-4 text-center text-xs font-mono text-cyan-400">${displayCombo} Combo / Acc: ${displayAccuracy}</td>
+                    <td class="py-3 px-4 text-right font-bold text-yellow-400">${item.score.toLocaleString()} 점</td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        async function uploadScore() {
+            const statusEl = document.getElementById('save-status');
+            statusEl.innerHTML = `<i class="fa-solid fa-cloud-arrow-up animate-bounce mr-2"></i> 구글 시트로 최종 점수 및 랭킹을 동기화 중...`;
+            statusEl.className = "text-xs font-semibold text-yellow-400 mb-6 flex items-center justify-center gap-2";
+
+            // 구글 Apps Script 수신 스키마 맞춰 매핑
+            // kills -> maxCombo, deaths -> 감점 지표인 미스 판정 카운트
+            const payload = {
+                name: game.playerName,
+                kills: game.maxCombo,
+                deaths: game.missCount, 
+                score: game.score
+            };
+
+            if (!SCRIPT_URL) {
+                setTimeout(() => {
+                    statusEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation mr-1 text-orange-400"></i> Apps Script 연동 완료 (테스트 시뮬레이터)`;
+                    statusEl.className = "text-xs font-semibold text-orange-400 mb-6 flex items-center justify-center gap-2";
+                }, 1000);
+                return;
+            }
+
+            try {
+                let response;
+                let delay = 1000;
+                for (let i = 0; i < 5; i++) {
+                    try {
+                        response = await fetch(SCRIPT_URL, {
+                            method: 'POST',
+                            mode: 'no-cors',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(payload)
+                        });
+                        break;
+                    } catch (e) {
+                        if (i === 4) throw e;
+                    }
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                    delay *= 2;
+                }
+                statusEl.innerHTML = `<i class="fa-solid fa-circle-check text-green-500 mr-2"></i> 스프레드시트 랭킹 데이터베이스 저장 완료!`;
+                statusEl.className = "text-xs font-semibold text-green-400 mb-6 flex items-center justify-center gap-2";
+            } catch (err) {
+                statusEl.innerHTML = `<i class="fa-solid fa-circle-xmark text-red-500 mr-2"></i> 동기화 실패. 공유 권한 혹은 연동 코드를 재차 검증해주십시오.`;
+                statusEl.className = "text-xs font-semibold text-red-400 mb-6 flex items-center justify-center gap-2";
+            }
+        }
+
+        // 선곡 컨트롤러 함수
+        function selectTrack(bpm, title, artist, btn) {
+            game.bpm = bpm;
+            game.trackTitle = title;
+            game.trackArtist = artist;
+            
+            document.querySelectorAll('.track-btn').forEach(b => {
+                b.classList.remove('border-emerald-500', 'bg-emerald-500/10');
+                b.classList.add('border-slate-700', 'bg-slate-850');
+                const badge = b.querySelector('span');
+                if (badge) {
+                    badge.innerText = 'READY';
+                    badge.className = 'text-[10px] px-2 py-1 rounded font-bold text-gray-500';
+                }
+            });
+
+            btn.classList.add('border-emerald-500', 'bg-emerald-500/10');
+            btn.classList.remove('border-slate-700', 'bg-slate-850');
+            const badge = btn.querySelector('span');
+            if (badge) {
+                badge.innerText = 'SELECT';
+                badge.className = 'bg-emerald-500/20 text-emerald-400 text-[10px] px-2 py-1 rounded font-bold';
+            }
+
+            document.getElementById('track-title').innerText = title;
+            document.getElementById('track-artist').innerText = artist;
+        }
+
+        // ==========================================
+        // 4. Three.js 기반 3D 네온 리듬 레인 및 오브젝트 렌더링
+        // ==========================================
+        let scene, camera, renderer, clock;
+        const LANE_X_POSITIONS = [-1.5, -0.5, 0.5, 1.5]; // 4개 레인의 X축 배치 좌표
+        const LANE_COLORS = [0x00f0ff, 0x0044ff, 0xf000ff, 0xff0044]; // 레인별 개성 네온 색상
+        let lanesMeshes = [];
+        let judgmentLineMesh;
+
+        function initThree() {
+            // Scene 생성
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x05050d);
+            scene.fog = new THREE.FogExp2(0x05050d, 0.04);
+
+            clock = new THREE.Clock();
+
+            // Camera 설정 (레인을 내려다보는 드라마틱한 하이 앵글 구도)
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.position.set(0, 4.5, 10);
+            camera.lookAt(new THREE.Vector3(0, -1, 1));
+
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.2;
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+            // 조명 설정
+            const ambient = new THREE.AmbientLight(0xffffff, 0.15);
+            scene.add(ambient);
+
+            const dirLight1 = new THREE.DirectionalLight(0x00ffff, 0.8);
+            dirLight1.position.set(-5, 8, 5);
+            scene.add(dirLight1);
+
+            const dirLight2 = new THREE.DirectionalLight(0xff00ff, 0.8);
+            dirLight2.position.set(5, 8, 5);
+            scene.add(dirLight2);
+
+            // 3D 리듬 라인 판 생성
+            createRhythmBoard();
+
+            // 윈도우 반응형 리사이즈
+            window.addEventListener('resize', onWindowResize, false);
+        }
+
+        function createRhythmBoard() {
+            // 4개 네온 라인 생성
+            LANE_X_POSITIONS.forEach((x, i) => {
+                const laneGeo = new THREE.PlaneGeometry(0.8, 30);
+                const laneMat = new THREE.MeshStandardMaterial({
+                    color: LANE_COLORS[i],
+                    transparent: true,
+                    opacity: 0.1,
+                    side: THREE.DoubleSide,
+                    roughness: 0.9
+                });
+                const lane = new THREE.Mesh(laneGeo, laneMat);
+                lane.rotation.x = -Math.PI / 2;
+                lane.position.set(x, 0, -5);
+                scene.add(lane);
+                lanesMeshes.push(lane);
+
+                // 레인 사이사이에 경계선(가이드 와이어)을 심어줌
+                const lineGeo = new THREE.BufferGeometry().setFromPoints([
+                    new THREE.Vector3(x - 0.45, 0.01, -20),
+                    new THREE.Vector3(x - 0.45, 0.01, 10)
+                ]);
+                const lineMat = new THREE.LineBasicMaterial({ color: 0x111e38, transparent: true, opacity: 0.8 });
+                const guideLine = new THREE.Line(lineGeo, lineMat);
+                scene.add(guideLine);
+
+                // 오른쪽 맨 끝선 가이드 보정
+                if (i === LANE_X_POSITIONS.length - 1) {
+                    const rLineGeo = new THREE.BufferGeometry().setFromPoints([
+                        new THREE.Vector3(x + 0.45, 0.01, -20),
+                        new THREE.Vector3(x + 0.45, 0.01, 10)
+                    ]);
+                    const rGuideLine = new THREE.Line(rLineGeo, lineMat);
+                    scene.add(rGuideLine);
+                }
+            });
+
+            // 타격 바 (판정 라인 비주얼 장비)
+            const judgmentGeo = new THREE.BoxGeometry(4.2, 0.1, 0.2);
+            const judgmentMat = new THREE.MeshStandardMaterial({
+                color: 0xffea00,
+                emissive: 0xaa8800,
+                roughness: 0.1,
+                metalness: 0.9
+            });
+            judgmentLineMesh = new THREE.Mesh(judgmentGeo, judgmentMat);
+            // Z축 6.0 위치에 배치 (game.hitLineZ)
+            judgmentLineMesh.position.set(0, 0.05, game.hitLineZ);
+            scene.add(judgmentLineMesh);
+
+            // 판정 포인트 시그널 링 데코레이션 추가
+            LANE_X_POSITIONS.forEach((x, i) => {
+                const ringGeo = new THREE.RingGeometry(0.3, 0.35, 16);
+                const ringMat = new THREE.MeshBasicMaterial({ color: LANE_COLORS[i], side: THREE.DoubleSide, transparent: true, opacity: 0.6 });
+                const ring = new THREE.Mesh(ringGeo, ringMat);
+                ring.rotation.x = -Math.PI / 2;
+                ring.position.set(x, 0.02, game.hitLineZ);
+                scene.add(ring);
+            });
+        }
+
+        // ==========================================
+        // 5. 노트 매니저 및 비트 맵핑 스케줄러 시스템
+        // ==========================================
+        function spawnNote(laneIndex) {
+            const laneX = LANE_X_POSITIONS[laneIndex];
+            
+            // 네온 무빙 캡슐 형태로 노트 제작
+            const noteGeo = new THREE.BoxGeometry(0.7, 0.15, 0.35);
+            const noteMat = new THREE.MeshStandardMaterial({
+                color: LANE_COLORS[laneIndex],
+                emissive: LANE_COLORS[laneIndex],
+                emissiveIntensity: 1.5,
+                metalness: 0.5,
+                roughness: 0.1
+            });
+            const noteMesh = new THREE.Mesh(noteGeo, noteMat);
+            
+            // 먼 저편(Z = -15)에서 출발하여 레인 위로 주행
+            const spawnZ = -15.0;
+            noteMesh.position.set(laneX, 0.08, spawnZ);
+            scene.add(noteMesh);
+
+            game.notes.push({
+                mesh: noteMesh,
+                lane: laneIndex,
+                spawnZ: spawnZ,
+                targetTime: game.audioCtx.currentTime + ((game.hitLineZ - spawnZ) / game.noteSpeed),
+                hit: false
+            });
+
+            game.totalNotesSpawned++;
+        }
+
+        // Web Audio API 오디오 타임라인과 완벽히 격리 연계된 정밀 클락 스케줄러
+        function scheduler() {
+            while (game.nextNoteTime < game.audioCtx.currentTime + game.scheduleAheadTime) {
+                scheduleNote(game.beatCounter, game.nextNoteTime);
+                nextNote();
+            }
+            game.schedulerTimer = setTimeout(scheduler, 25);
+        }
+
+        function nextNote() {
+            // BPM에 기반한 한 박자 간격(초) 계산
+            const secondsPerBeat = 60.0 / game.bpm;
+            // 8비트 혹은 4비트 간격으로 연산 진행 (여기선 정박 위주 가벼운 스케줄링)
+            game.nextNoteTime += 0.5 * secondsPerBeat; // 8분 음표 비트 단위
+            game.beatCounter++;
+        }
+
+        // 악곡 노트 데이터베이스 정의 (BPM 120 / 150 정형 패턴)
+        function scheduleNote(beatNumber, time) {
+            // 일정 곡 진행도 도달 시 무대 클리어 선언
+            if (game.elapsedTime >= game.trackDuration) {
+                return;
+            }
+
+            // 인공지능 음악 마인드 구조로 패턴 자동 생성 (패턴 비트화)
+            // 비트 인덱스별로 연산하여 4개 레인에 분산 매핑
+            const patternIndex = beatNumber % 16;
+            
+            // 드럼 스네어/킥 타이밍에 사운드 합성 출력
+            if (beatNumber % 4 === 0) {
+                playSynthesizedBeat('kick', time);
+            } else if (beatNumber % 4 === 2) {
+                playSynthesizedBeat('snare', time);
+            } else if (beatNumber % 8 === 7) {
+                playSynthesizedBeat('hat', time);
+            }
+
+            // 난이도 및 패턴 알고리즘에 따른 노드 드롭 스크립트화
+            let lanesToSpawn = [];
+            
+            // 단순 난수 및 수학 주기 함수에 기반한 세련된 리듬 악보 패턴
+            if (patternIndex === 0 || patternIndex === 8) {
+                lanesToSpawn = [0];
+            } else if (patternIndex === 2 || patternIndex === 10) {
+                lanesToSpawn = [3];
+            } else if (patternIndex === 4 || patternIndex === 12) {
+                lanesToSpawn = [1, 2]; // 동시타
+            } else if (patternIndex === 6) {
+                lanesToSpawn = [Math.floor(Math.random() * 4)];
+            } else if (patternIndex === 14) {
+                lanesToSpawn = [0, 3]; // 양방향 와이드 동시타
+            }
+
+            // 스폰 시간 차 보정을 역산하여 시간 기반 스케줄 등록
+            lanesToSpawn.forEach(lane => {
+                // 오디오 타임 기준과 프레임 간격에 맞춘 예약 드롭 시스템
+                const spawnDelay = time - game.audioCtx.currentTime;
+                
+                // 음의 타임은 배제 처리
+                setTimeout(() => {
+                    if (game.state === 'playing') {
+                        spawnNote(lane);
+                    }
+                }, Math.max(0, spawnDelay * 1000));
+            });
+        }
+
+        function updateNotes(delta) {
+            const now = game.audioCtx.currentTime;
+            
+            // 노트 레이아웃 주행 처리
+            for (let i = game.notes.length - 1; i >= 0; i--) {
+                const note = game.notes[i];
+                
+                // 시간 기반의 정밀 변위 렌더링 (Z축 스무스 보정 무빙)
+                const elapsedSinceSpawn = now - (note.targetTime - ((game.hitLineZ - note.spawnZ) / game.noteSpeed));
+                const currentZ = note.spawnZ + (game.noteSpeed * elapsedSinceSpawn);
+                
+                note.mesh.position.z = currentZ;
+
+                // 이미 가선을 지나친 경우 (MISS 처리 판단선)
+                // 판정선 Z값인 6.0 대비 1.2 유닛 한도를 초과해서 넘어가버린 경우 자동 미스
+                if (currentZ > game.hitLineZ + 1.2 && !note.hit) {
+                    processMiss(i);
+                }
+            }
+        }
+
+        // ==========================================
+        // 6. 노드 입력 판정 및 점수 연산 시스템
+        // ==========================================
+        function processHit(laneIndex) {
+            if (game.state !== 'playing') return;
+
+            let targetNoteIndex = -1;
+            let closestDistance = Infinity;
+
+            // 해당 레인에서 판정선과 가장 가까운 유효 타겟 검색
+            for (let i = 0; i < game.notes.length; i++) {
+                const note = game.notes[i];
+                if (note.lane === laneIndex && !note.hit) {
+                    const dist = Math.abs(note.mesh.position.z - game.hitLineZ);
+                    if (dist < closestDistance) {
+                        closestDistance = dist;
+                        targetNoteIndex = i;
+                    }
+                }
+            }
+
+            if (targetNoteIndex !== -1 && closestDistance < 1.3) {
+                // 적절 범위 안일 경우 판정 연산 시작
+                evaluateJudgment(targetNoteIndex, closestDistance);
+            } else {
+                // 아무것도 없는데 공타를 친 경우 약간의 비주얼 피드백만 제공
+                playKeySfx(laneIndex, 100);
+            }
+        }
+
+        function evaluateJudgment(noteIndex, diff) {
+            const note = game.notes[noteIndex];
+            note.hit = true;
+
+            // 판정 임계 구역 설정 (단위: Z유닛 오차 범위)
+            let rating = "MISS";
+            let color = "text-red-500";
+            let points = 0;
+
+            if (diff <= 0.25) {
+                rating = "PERFECT!";
+                color = "text-yellow-400";
+                points = 1000;
+                game.perfectCount++;
+                game.health = Math.min(game.maxHealth, game.health + 4);
+                createHitExplosion(note.mesh.position, LANE_COLORS[note.lane], 20);
+            } else if (diff <= 0.5) {
+                rating = "GREAT";
+                color = "text-emerald-400";
+                points = 700;
+                game.greatCount++;
+                game.health = Math.min(game.maxHealth, game.health + 2);
+                createHitExplosion(note.mesh.position, LANE_COLORS[note.lane], 12);
+            } else if (diff <= 0.85) {
+                rating = "GOOD";
+                color = "text-blue-400";
+                points = 400;
+                game.goodCount++;
+                game.health = Math.min(game.maxHealth, game.health + 1);
+                createHitExplosion(note.mesh.position, 0x888888, 6);
+            } else {
+                // 그 외 스쳐 맞은 범위
+                rating = "MISS";
+                color = "text-red-500";
+                game.missCount++;
+                game.health = Math.max(0, game.health - 10);
+            }
+
+            // 노드 그래픽 지우기
+            scene.remove(note.mesh);
+            game.notes.splice(noteIndex, 1);
+
+            game.totalNotesProcessed++;
+
+            // 통계 및 콤보 갱신
+            if (rating !== "MISS") {
+                game.combo++;
+                if (game.combo > game.maxCombo) {
+                    game.maxCombo = game.combo;
+                }
+                game.score += points + (game.combo * 10); // 가속 콤보 보너스 스코어 적용
+            } else {
+                game.combo = 0;
+                triggerScreenShake();
+            }
+
+            // 판정 UI 표시 출력
+            triggerRatingText(rating, color);
+            updateAccuracy();
+            updateHUD();
+
+            // 판정 음원 방출
+            playKeySfx(note.lane, rating === "PERFECT!" ? 440 : (rating === "GREAT" ? 330 : 220));
+
+            // 체력 0이 될 시 즉시 게임오버 선언
+            if (game.health <= 0) {
+                triggerGameOver(false);
+            }
+        }
+
+        function processMiss(noteIndex) {
+            const note = game.notes[noteIndex];
+            note.hit = true;
+
+            scene.remove(note.mesh);
+            game.notes.splice(noteIndex, 1);
+
+            game.totalNotesProcessed++;
+            game.missCount++;
+            game.combo = 0;
+            game.health = Math.max(0, game.health - 12);
+
+            triggerRatingText("MISS", "text-red-500");
+            updateAccuracy();
+            updateHUD();
+            triggerScreenShake();
+
+            // 체력 0이 될 시 즉시 게임오버 선언
+            if (game.health <= 0) {
+                triggerGameOver(false);
+            }
+        }
+
+        // 정확도 계산 수학 공식
+        function updateAccuracy() {
+            if (game.totalNotesProcessed === 0) {
+                game.accuracy = 100;
+                return;
+            }
+            // 판정 가중치: Perfect=1.0, Great=0.7, Good=0.4, Miss=0
+            const totalScorePoints = (game.perfectCount * 1.0) + (game.greatCount * 0.7) + (game.goodCount * 0.4);
+            game.accuracy = (totalScorePoints / game.totalNotesProcessed) * 100;
+        }
+
+        // ==========================================
+        // 7. 파티클 이펙트 및 비주얼 피드백 메커니즘
+        // ==========================================
+        function createHitExplosion(position, color, count = 15) {
+            for (let i = 0; i < count; i++) {
+                const geo = new THREE.BoxGeometry(0.12, 0.12, 0.12);
+                const mat = new THREE.MeshBasicMaterial({ color: color, transparent: true });
+                const particle = new THREE.Mesh(geo, mat);
+                particle.position.copy(position);
+
+                // 스무스하게 퍼지는 3D 임펄스 난수 벡터 연산
+                const dir = new THREE.Vector3(
+                    (Math.random() - 0.5) * 3,
+                    (Math.random() - 0.1) * 2, // 약간 위쪽 방향성 보정
+                    (Math.random() - 0.5) * 3
+                ).normalize();
+
+                game.particles.push({
+                    mesh: particle,
+                    dir: dir,
+                    speed: 0.15 + Math.random() * 0.25,
+                    birthTime: Date.now(),
+                    lifeSpan: 400 + Math.random() * 300
+                });
+                scene.add(particle);
+            }
+        }
+
+        function updateParticles(delta) {
+            const now = Date.now();
+            for (let i = game.particles.length - 1; i >= 0; i--) {
+                const p = game.particles[i];
+                p.mesh.position.add(p.dir.clone().multiplyScalar(p.speed * (delta * 60)));
+                p.mesh.scale.multiplyScalar(0.92);
+                p.mesh.material.opacity = Math.max(0, 1 - (now - p.birthTime) / p.lifeSpan);
+
+                if (now - p.birthTime > p.lifeSpan) {
+                    scene.remove(p.mesh);
+                    game.particles.splice(i, 1);
+                }
+            }
+        }
+
+        // 판정 결과가 화면 정중앙에 플래시 팝업되는 가상 돔 제어
+        function triggerRatingText(text, cssClass) {
+            // 기존 돔이 있는 경우 제거
+            const existing = document.getElementById('pop-rating');
+            if (existing) existing.remove();
+
+            const ratingDiv = document.createElement('div');
+            ratingDiv.id = "pop-rating";
+            ratingDiv.className = `rating-effect ${cssClass}`;
+            ratingDiv.innerText = text;
+
+            ratingContainer.appendChild(ratingDiv);
+        }
+
+        // 미스 혹은 감점 시 몰입감을 위한 3D 카메라 격동 쉐이크 구현
+        function triggerScreenShake() {
+            let duration = 150;
+            let start = Date.now();
+            const originalPos = camera.position.clone();
+
+            function shake() {
+                let elapsed = Date.now() - start;
+                if (elapsed < duration) {
+                    camera.position.x = originalPos.x + (Math.random() - 0.5) * 0.12;
+                    camera.position.y = originalPos.y + (Math.random() - 0.5) * 0.12;
+                    requestAnimationFrame(shake);
+                } else {
+                    camera.position.copy(originalPos);
+                }
+            }
+            shake();
+        }
+
+        // ==========================================
+        // 8. 신디사이저 기반 비트/멜로디 실시간 합성 엔진
+        // ==========================================
+        function initAudio() {
+            if (!game.audioCtx) {
+                game.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            // 브라우저 멈춤 상태 해소 보정
+            if (game.audioCtx.state === 'suspended') {
+                game.audioCtx.resume();
+            }
+        }
+
+        // 드럼 및 기본 비트음 실시간 합성 (노트 매칭)
+        function playSynthesizedBeat(type, time) {
+            try {
+                if (!game.audioCtx) return;
+
+                if (type === 'kick') {
+                    const osc = game.audioCtx.createOscillator();
+                    const gain = game.audioCtx.createGain();
+                    osc.connect(gain);
+                    gain.connect(game.audioCtx.destination);
+
+                    osc.frequency.setValueAtTime(150, time);
+                    osc.frequency.exponentialRampToValueAtTime(0.01, time + 0.3);
+
+                    gain.gain.setValueAtTime(0.6, time);
+                    gain.gain.linearRampToValueAtTime(0.01, time + 0.3);
+
+                    osc.start(time);
+                    osc.stop(time + 0.35);
+                } 
+                else if (type === 'snare') {
+                    // 노이즈 버퍼 합성 스네어음
+                    const bufferSize = game.audioCtx.sampleRate * 0.2;
+                    const buffer = game.audioCtx.createBuffer(1, bufferSize, game.audioCtx.sampleRate);
+                    const data = buffer.getChannelData(0);
+                    for (let i = 0; i < bufferSize; i++) {
+                        data[i] = Math.random() * 2 - 1;
+                    }
+
+                    const noise = game.audioCtx.createBufferSource();
+                    noise.buffer = buffer;
+
+                    const filter = game.audioCtx.createBiquadFilter();
+                    filter.type = 'highpass';
+                    filter.frequency.value = 1000;
+
+                    const gain = game.audioCtx.createGain();
+                    gain.gain.setValueAtTime(0.3, time);
+                    gain.gain.exponentialRampToValueAtTime(0.01, time + 0.2);
+
+                    noise.connect(filter);
+                    filter.connect(gain);
+                    gain.connect(game.audioCtx.destination);
+
+                    noise.start(time);
+                    noise.stop(time + 0.25);
+                }
+                else if (type === 'hat') {
+                    const osc = game.audioCtx.createOscillator();
+                    const gain = game.audioCtx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(10000, time);
+                    
+                    gain.gain.setValueAtTime(0.15, time);
+                    gain.gain.exponentialRampToValueAtTime(0.01, time + 0.05);
+
+                    osc.connect(gain);
+                    gain.connect(game.audioCtx.destination);
+                    osc.start(time);
+                    osc.stop(time + 0.08);
+                }
+            } catch (e) {
+                // 브라우저 샌드박스 정책 우회 및 무음 방지
+            }
+        }
+
+        // 건반 타격시 방출되는 전자음 (키 사운드 피드백)
+        function playKeySfx(lane, freq) {
+            try {
+                if (!game.audioCtx) return;
+                
+                const now = game.audioCtx.currentTime;
+                const osc = game.audioCtx.createOscillator();
+                const gain = game.audioCtx.createGain();
+                
+                // 각 레인 별 전담 파형 매핑
+                const types = ['triangle', 'sine', 'sawtooth', 'square'];
+                osc.type = types[lane] || 'sine';
+                
+                osc.frequency.setValueAtTime(freq, now);
+                
+                // 청각 자극 보호를 위한 미려한 디케이 커브 설계
+                gain.gain.setValueAtTime(0.18, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+                
+                osc.connect(gain);
+                gain.connect(game.audioCtx.destination);
+                
+                osc.start(now);
+                osc.stop(now + 0.3);
+            } catch (e) { }
+        }
+
+        // ==========================================
+        // 9. 핵심 게임 생명 주기 및 일시정지 분기점
+        // ==========================================
+        function startGame() {
+            initAudio();
+
+            lobbyEl.classList.add('hidden');
+            game.state = 'playing';
+
+            // 데이터 리셋
+            game.score = 0;
+            game.combo = 0;
+            game.maxCombo = 0;
+            game.accuracy = 100;
+            game.health = 100;
+            game.perfectCount = 0;
+            game.greatCount = 0;
+            game.goodCount = 0;
+            game.missCount = 0;
+            game.totalNotesSpawned = 0;
+            game.totalNotesProcessed = 0;
+            game.elapsedTime = 0;
+            game.notes = [];
+            game.particles = [];
+
+            // 3D 렌더 엔진 구동
+            if (!scene) {
+                initThree();
+                setupInput();
+            }
+
+            // 오디오 스케줄러 시동
+            game.songStartTime = game.audioCtx.currentTime;
+            game.nextNoteTime = game.audioCtx.currentTime + 0.5;
+            game.beatCounter = 0;
+            scheduler();
+
+            updateHUD();
+
+            // 프레임 애니메이션 틱 시작
+            if (!clock) clock = new THREE.Clock();
+            animate();
+        }
+
+        function triggerGameOver(isClear = false) {
+            game.state = 'gameover';
+            clearTimeout(game.schedulerTimer);
+
+            // 3D 씬 내 남아있던 노트 전부 정리
+            game.notes.forEach(note => scene.remove(note.mesh));
+            game.notes = [];
+
+            // 결과 보드 설정
+            document.getElementById('final-score').innerText = game.score.toLocaleString();
+            document.getElementById('final-combo').innerText = game.maxCombo;
+            document.getElementById('final-accuracy').innerText = game.accuracy.toFixed(1) + "%";
+
+            // 세부 기록 세분화 매핑
+            document.getElementById('stat-perfect').innerText = game.perfectCount;
+            document.getElementById('stat-great').innerText = game.greatCount;
+            document.getElementById('stat-good').innerText = game.goodCount;
+            document.getElementById('stat-miss').innerText = game.missCount;
+
+            // 스테이지 클리어 유무에 따른 헤드 텍스트 및 이펙트 치환
+            const statusTitle = document.getElementById('result-status-title');
+            const iconContainer = document.getElementById('result-icon-container');
+            
+            if (isClear || game.health > 15) {
+                statusTitle.innerText = "STAGE CLEAR!";
+                statusTitle.className = "text-3xl font-black text-emerald-400 mb-1";
+                iconContainer.className = "w-16 h-16 bg-emerald-500/20 text-emerald-400 rounded-full flex items-center justify-center mx-auto mb-4 border border-emerald-500/30";
+                iconContainer.innerHTML = '<i class="fa-solid fa-trophy text-3xl"></i>';
+            } else {
+                statusTitle.innerText = "STAGE FAILED...";
+                statusTitle.className = "text-3xl font-black text-red-500 mb-1";
+                iconContainer.className = "w-16 h-16 bg-red-500/20 text-red-500 rounded-full flex items-center justify-center mx-auto mb-4 border border-red-500/30";
+                iconContainer.innerHTML = '<i class="fa-solid fa-skull text-3xl animate-bounce"></i>';
+            }
+
+            document.getElementById('result-track-info').innerText = game.trackTitle;
+            gameoverEl.classList.remove('hidden');
+
+            // 점수 및 콤보 구글 백엔드로 전송 시작
+            uploadScore();
+        }
+
+        // ==========================================
+        // 10. 입력 핸들링 & 레인 매핑 연산
+        // ==========================================
+        const KEY_TO_LANE_MAP = {
+            'd': 0, 'o': 0, // 한글 변환 대비 이중 매핑 대응
+            'f': 1, 'a': 1,
+            'j': 2, 'ㅓ': 2,
+            'k': 3, 'ㅏ': 3
+        };
+
+        const KEY_DOM_IDS = ['key-D', 'key-F', 'key-J', 'key-K'];
+
+        function setupInput() {
+            window.addEventListener('keydown', (e) => {
+                if (game.state !== 'playing') return;
+                
+                const key = e.key.toLowerCase();
+                const lane = KEY_TO_LANE_MAP[key];
+
+                if (lane !== undefined && !game.keysPressed[key]) {
+                    game.keysPressed[key] = true;
+                    
+                    // 해당 키보드 가이드 레이아웃 활성화 클래스 적용
+                    const keyDom = document.getElementById(KEY_DOM_IDS[lane]);
+                    if (keyDom) {
+                        keyDom.classList.add('key-active');
+                    }
+
+                    // 3D 레인 평면 밝히기 피드백
+                    lanesMeshes[lane].material.opacity = 0.5;
+
+                    // 타격 판단 개시
+                    processHit(lane);
+                }
+
+                // ESC 버튼 시 일시정지 분기점 제공
+                if (e.key === 'Escape') {
+                    game.state = 'paused';
+                    pauseEl.classList.remove('hidden');
+                }
+            });
+
+            window.addEventListener('keyup', (e) => {
+                const key = e.key.toLowerCase();
+                const lane = KEY_TO_LANE_MAP[key];
+
+                if (lane !== undefined) {
+                    game.keysPressed[key] = false;
+                    
+                    const keyDom = document.getElementById(KEY_DOM_IDS[lane]);
+                    if (keyDom) {
+                        keyDom.classList.remove('key-active');
+                    }
+
+                    lanesMeshes[lane].material.opacity = 0.1;
+                }
+            });
+        }
+
+        // ==========================================
+        // 11. 메인 무대 루프 업데이트 (애니메이션 틱)
+        // ==========================================
+        function animate() {
+            if (game.state === 'gameover') return;
+            requestAnimationFrame(animate);
+
+            const delta = clock.getDelta();
+
+            if (game.state === 'playing') {
+                // 곡 진행 타이머 갱신
+                game.elapsedTime = game.audioCtx.currentTime - game.songStartTime;
+                const progressPercent = (game.elapsedTime / game.trackDuration) * 100;
+                document.getElementById('track-progress').style.width = `${Math.min(100, progressPercent)}%`;
+
+                // 곡 완주 시 게임 종료 트리거
+                if (game.elapsedTime >= game.trackDuration + 1.5) { // 스폰된 노트가 최종 도달할 시간을 고려한 1.5초 유예
+                    triggerGameOver(true);
+                }
+
+                updateNotes(delta);
+                updateParticles(delta);
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        function updateHUD() {
+            document.getElementById('hud-score').innerText = game.score.toLocaleString();
+            document.getElementById('hud-combo').innerText = game.combo;
+            document.getElementById('hud-accuracy').innerText = game.accuracy.toFixed(1) + "%";
+
+            // 생명력 게이지 수치 제어
+            document.getElementById('health-bar').style.width = `${game.health}%`;
+            document.getElementById('health-text').innerText = `${Math.round(game.health)}%`;
+        }
+
+        function showSystemNotification(msg) {
+            const alertBox = document.createElement('div');
+            alertBox.className = "absolute bottom-10 left-1/2 transform -translate-x-1/2 bg-slate-900 border border-emerald-500 text-white text-xs px-6 py-3 rounded-xl shadow-xl z-50 transition-all duration-300 text-center";
+            alertBox.innerHTML = `<i class="fa-solid fa-bell mr-2 text-emerald-400"></i> ${msg}`;
+            document.body.appendChild(alertBox);
+
+            setTimeout(() => alertBox.remove(), 6000);
+        }
+
+        function escapeHtml(str) {
+            return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+        }
+
+        function onWindowResize() {
+            if (camera && renderer) {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            }
+        }
+
+        // ==========================================
+        // 12. 최하단 통합 이벤트 바인딩 리스너
+        // ==========================================
+        startBtn.addEventListener('click', () => {
+            let nameInput = nameInputEl.value.trim();
+            if (!nameInput) {
+                nameInput = "Beat_" + Math.floor(1000 + Math.random() * 9000);
+            }
+            game.playerName = nameInput;
+            document.getElementById('hud-name').innerText = game.playerName;
+
+            startGame();
+        });
+
+        resumeBtn.addEventListener('click', () => {
+            pauseEl.classList.add('hidden');
+            game.state = 'playing';
+            initAudio();
+        });
+
+        showRankingBtn.addEventListener('click', () => {
+            rankingModalEl.classList.remove('hidden');
+            fetchRankings();
+        });
+
+        gameoverRankingBtn.addEventListener('click', () => {
+            rankingModalEl.classList.remove('hidden');
+            fetchRankings();
+        });
+
+        closeRankingBtn.addEventListener('click', () => {
+            rankingModalEl.classList.add('hidden');
+        });
+
+        refreshRankingBtn.addEventListener('click', () => {
+            fetchRankings();
+        });
+
+        restartBtn.addEventListener('click', () => {
+            gameoverEl.classList.add('hidden');
+            startGame();
+        });
+    </script>
+</body>
+</html>
